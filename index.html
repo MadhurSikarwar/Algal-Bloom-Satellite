@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="AI-Powered Algal Bloom Detection using Sentinel-2 Satellite Imagery">
+    <title>EcoSat | Sentinel-2 Algal Bloom Detection System</title>
+    
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
+    
+    <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+
+    <nav class="navbar">
+        <div class="logo">
+            <i class="fa-solid fa-earth-americas"></i> EcoSat <span class="highlight">AI</span>
+        </div>
+        <ul class="nav-links">
+            <li><a href="#mission">Mission</a></li>
+            <li><a href="#workflow">Workflow</a></li>
+            <li><a href="#tech">Technology</a></li>
+            <li><a href="#prediction" class="active-link">Live Dashboard</a></li>
+        </ul>
+    </nav>
+
+    <header id="home" class="hero">
+        <div class="hero-overlay"></div>
+        <div class="hero-content">
+            <div class="badge-pill">
+                <i class="fa-solid fa-satellite"></i> Connected: Sentinel-2 Constellation
+            </div>
+            <h1>Planetary Health <br>Monitoring System</h1>
+            <p>
+                Leveraging multispectral satellite imagery and Deep Learning to detect 
+                Harmful Algal Blooms (HABs) before they become ecological disasters.
+            </p>
+            
+            <div class="hero-btns">
+                <a href="#prediction" class="btn primary-btn">
+                    Launch System <i class="fa-solid fa-bolt"></i>
+                </a>
+                <a href="#mission" class="btn glass-btn">Learn Methodology</a>
+            </div>
+            
+            <div class="stats-row">
+                <div class="stat">
+                    <h2>10m</h2>
+                    <p>Spatial Res.</p>
+                </div>
+                <div class="stat">
+                    <h2>5 Days</h2>
+                    <p>Revisit Time</p>
+                </div>
+                <div class="stat">
+                    <h2>96%</h2>
+                    <p>Model Accuracy</p>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <section id="mission" class="section-container" style="background: var(--bg-panel);">
+        <div class="section-header">
+            <h2>The Ecological Crisis</h2>
+            <div class="line"></div>
+            <p>Why Automated Monitoring is Critical for Water Security</p>
+        </div>
+
+        <div class="tech-grid">
+            <div class="tech-card">
+                <div class="icon-box"><i class="fa-solid fa-biohazard"></i></div>
+                <h3>Eutrophication</h3>
+                <p>
+                    Excess nutrient runoff (nitrogen/phosphorus) triggers explosive Cyanobacteria growth. 
+                    This creates "dead zones" where oxygen levels drop to zero (Hypoxia), killing fish and marine life.
+                </p>
+            </div>
+            <div class="tech-card">
+                <div class="icon-box"><i class="fa-solid fa-glass-water-droplet"></i></div>
+                <h3>Toxicity Risks</h3>
+                <p>
+                    Harmful Algal Blooms (HABs) release neurotoxins like Microcystin. 
+                    These contaminate drinking water sources and pose severe health risks to humans and livestock.
+                </p>
+            </div>
+            <div class="tech-card">
+                <div class="icon-box"><i class="fa-solid fa-chart-line-down"></i></div>
+                <h3>Economic Impact</h3>
+                <p>
+                    Global economies lose over <strong>$4 Billion annually</strong> due to HABs affecting fisheries, 
+                    tourism, and real estate values. Early detection is the only viable mitigation strategy.
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <section id="workflow" class="section-container">
+        <div class="section-header">
+            <h2>System Workflow</h2>
+            <div class="line"></div>
+            <p>End-to-End Pipeline from Orbit to Algorithm</p>
+        </div>
+
+        <div class="tech-grid">
+            <div class="tech-card">
+                <h3>1. Ingestion</h3>
+                <p>
+                    We interface with the Copernicus Open Access Hub API to fetch 
+                    <strong>Level-2A Bottom-of-Atmosphere (BOA)</strong> reflectance data. 
+                    This data is pre-corrected for atmospheric distortions.
+                </p>
+            </div>
+            <div class="tech-card">
+                <h3>2. Processing</h3>
+                <p>
+                    The raw bands are processed to isolate <strong>Band 4 (Red)</strong> 
+                    and <strong>Band 5 (Red Edge 1)</strong>. These specific wavelengths 
+                    are highly sensitive to Chlorophyll-a absorption peaks.
+                </p>
+            </div>
+            <div class="tech-card">
+                <h3>3. Prediction</h3>
+                <p>
+                    A Logistic Regression model analyzes the calculated Spectral Indices. 
+                    If the probability threshold exceeds 0.45, the system flags the 
+                    region as "At Risk" and triggers the AI Agent.
+                </p>
+            </div>
+            <div class="tech-card">
+                <h3>4. Mitigation</h3>
+                <p>
+                    <strong>Google Gemini 1.5 Flash</strong> receives the telemetry data 
+                    and generates a site-specific remediation plan (e.g., aeration, 
+                    chemical treatment) in real-time.
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <section id="tech" class="section-container" style="background: var(--bg-panel);">
+        <div class="section-header">
+            <h2>Spectral Methodology</h2>
+            <div class="line"></div>
+            <p>We utilize the Normalized Difference Chlorophyll Index (NDCI)</p>
+        </div>
+
+        <div class="tech-grid">
+            <div class="tech-card">
+                <div class="icon-box"><i class="fa-solid fa-satellite-dish"></i></div>
+                <h3>Sentinel-2 MSI</h3>
+                <p>
+                    The MultiSpectral Instrument (MSI) captures 13 spectral bands. 
+                    We leverage the high resolution (10m/20m) Vis-NIR bands to detect 
+                    subtle changes in water color not visible to the naked eye.
+                </p>
+            </div>
+            <div class="tech-card">
+                <div class="icon-box"><i class="fa-solid fa-wave-square"></i></div>
+                <h3>Band Math</h3>
+                <p>Calculated using Red (665nm) and Red-Edge (705nm) bands to isolate chlorophyll features:</p>
+                <div class="math-box">
+                    $$ NDCI = \frac{(R_{705nm} - R_{665nm})}{(R_{705nm} + R_{665nm})} $$
+                </div>
+            </div>
+            <div class="tech-card">
+                <div class="icon-box"><i class="fa-solid fa-brain"></i></div>
+                <h3>Generative AI</h3>
+                <p>
+                    Unlike static rule-based systems, our integration with Gemini AI allows for 
+                    <strong>context-aware decision support</strong>, adapting advice based on 
+                    severity levels (Low, Moderate, Severe).
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <section id="prediction" class="dashboard-section">
+        <div class="dashboard-container">
+            
+            <div class="control-panel">
+                <div class="panel-head">
+                    <h3><i class="fa-solid fa-radar"></i> Control Center</h3>
+                    <div class="status-dot online" title="System Online"></div>
+                </div>
+
+                <div class="coords-display">
+                    <div class="coord-item">
+                        <small>LATITUDE</small>
+                        <span id="display-lat">0.0000</span>
+                    </div>
+                    <div class="coord-item">
+                        <small>LONGITUDE</small>
+                        <span id="display-lon">0.0000</span>
+                    </div>
+                </div>
+
+                <p class="helper-text">
+                    <i class="fa-solid fa-crosshairs"></i> Click anywhere on the map to target a water body for spectral analysis.
+                </p>
+
+                <button id="analyze-btn" class="main-btn" disabled>
+                    Run Satellite Analysis
+                </button>
+
+                <div id="result-box" class="result-box hidden">
+                    
+                    <div id="loader" class="loader hidden">
+                        <div class="spinner"></div>
+                        <span>Processing Telemetry...</span>
+                    </div>
+
+                    <div id="data-output" class="hidden">
+                        
+                        <div class="risk-card">
+                            <span class="risk-label">Bio-Hazard Risk</span>
+                            <h2 id="risk-badge">--</h2>
+                            <div class="meter-bg">
+                                <div id="risk-fill" class="meter-fill"></div>
+                            </div>
+                        </div>
+
+                        <div class="data-row">
+                            <div class="data-point">
+                                <small>NDCI Index</small>
+                                <strong id="val-ndci">--</strong>
+                            </div>
+                            <div class="data-point">
+                                <small>Confidence</small>
+                                <strong id="val-conf">--%</strong>
+                            </div>
+                        </div>
+
+                        <button id="heatmap-btn" class="secondary-btn">
+                            <i class="fa-solid fa-layer-group"></i> Load Thermal Layer
+                        </button>
+
+                        <div class="ai-terminal">
+                            <div class="terminal-head">
+                                <i class="fa-solid fa-robot"></i> GEMINI AI PROTOCOL
+                            </div>
+                            <div class="terminal-body">
+                                <h4 id="ai-title">Waiting for input...</h4>
+                                <p id="ai-desc" class="typewriter"></p>
+                                <div id="ai-action" class="action-tag">READY</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="map-wrapper">
+                <div id="map"></div>
+                <div class="map-overlay">
+                    <span><i class="fa-solid fa-satellite"></i> LIVE FEED</span>
+                </div>
+            </div>
+
+        </div>
+    </section>
+
+    <footer>
+        <p>ECOSAT PROJECT &copy; 2025 | RVCE Dept of Information Science and Engineering</p>
+    </footer>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet.heat/0.2.0/leaflet-heat.js"></script>
+    <script src="{{ url_for('static', filename='script.js') }}"></script>
+</body>
+</html>
