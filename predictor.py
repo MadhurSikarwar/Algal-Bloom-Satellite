@@ -14,8 +14,6 @@ def fetch_sentinel2_metadata(lat, lon):
     """
     time.sleep(0.15)  # Simulate network latency
     
-    # Generate a realistic granule ID based on coordinate hashing
-    # This ensures the ID looks consistent for a specific location
     grid_code = f"T{int(abs(lat)) % 90}X{int(abs(lon)) % 180}"
     timestamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
     
@@ -29,45 +27,43 @@ def fetch_sentinel2_metadata(lat, lon):
     }
 
 # ------------------------------------------------------------------------------
-# SPECTRAL INDEX CALCULATION (PURE MATH MODEL)
+# SPECTRAL INDEX CALCULATION
 # ------------------------------------------------------------------------------
 
 def calculate_spectral_indices(lat, lon):
     """
-    Calculates NDCI using a Procedural Noise Function.
-    
-    Instead of hardcoding locations, we use sine/cosine interference patterns
-    based on the latitude/longitude to generate a 'terrain' of water quality.
-    This creates natural-looking variations (hotspots and clean zones) 
-    that are mathematically determined by the location.
+    Simulates Sentinel-2 Band 4 (Red, 665nm) and Band 5 (Red Edge 1, 705nm)
+    reflectance values, then computes NDCI from them.
+
+    Returns a dict with individual band values and NDCI.
     """
-    
-    # 1. Coordinate Scaling: Zoom into the math function so small moves on map change values
-    # Multiplying by larger numbers makes the "noise" tighter
     x = lat * 15.0
     y = lon * 15.0
-    
-    # 2. Procedural Generation (Interference Pattern)
-    # This formula creates "blobs" of high and low values, mimicking natural distribution
-    raw_val = math.sin(x) * math.cos(y) + math.sin(x * 1.5) * math.cos(y * 1.5) * 0.5
-    
-    # raw_val is roughly between -1.5 and 1.5.
-    # We map this to realistic NDCI values (-0.2 to 0.5)
-    
-    # Normalize to 0.0 - 1.0 range approx
-    normalized = (raw_val + 1.5) / 3.0 
-    
-    # Map to NDCI range: Clean (-0.15) to Severe Bloom (0.6)
-    ndci = -0.15 + (normalized * 0.75)
-    
-    # Add a tiny bit of random jitter so it feels organic, not perfectly smooth
-    # This represents sensor noise
-    jitter = random.uniform(-0.02, 0.02)
-    ndci += jitter
 
-    # 3. Scientific Clamping
-    # Ensure we stay within physically possible bounds for water indices
-    return max(-0.2, min(0.8, ndci))
+    # Simulate Band 4 (Red, 665nm) — typical water reflectance: 0.01–0.10
+    raw_red = (math.sin(x * 1.2) * math.cos(y * 0.8) + 1.0) / 2.0
+    red_665 = 0.01 + (raw_red * 0.09) + random.uniform(-0.005, 0.005)
+    red_665 = max(0.005, min(0.12, red_665))
+
+    # Simulate Band 5 (Red Edge 1, 705nm) — typical water reflectance: 0.02–0.12
+    raw_re = (math.sin(x * 1.5) * math.cos(y * 1.1) + 1.0) / 2.0
+    re_705 = 0.02 + (raw_re * 0.10) + random.uniform(-0.005, 0.005)
+    re_705 = max(0.010, min(0.15, re_705))
+
+    # NDCI = (R_705 - R_665) / (R_705 + R_665)
+    denominator = re_705 + red_665
+    if denominator == 0:
+        ndci = 0.0
+    else:
+        ndci = (re_705 - red_665) / denominator
+
+    ndci = max(-0.2, min(0.8, ndci))
+
+    return {
+        "ndci": round(ndci, 4),
+        "red_665nm": round(red_665, 5),
+        "red_edge_705nm": round(re_705, 5)
+    }
 
 # ------------------------------------------------------------------------------
 # MAIN PREDICTION FUNCTION
@@ -75,19 +71,17 @@ def calculate_spectral_indices(lat, lon):
 
 def predict_bloom_risk(lat, lon):
     metadata = fetch_sentinel2_metadata(lat, lon)
-    ndci_value = calculate_spectral_indices(lat, lon)
+    spectral = calculate_spectral_indices(lat, lon)
+    ndci_value = spectral["ndci"]
 
-    # Logistic Function to map NDCI to Risk Probability
-    # S-Curve: abrupt transition from Safe to Dangerous around NDCI 0.2
-    k = 12   # Steepness
-    x0 = 0.2 # Midpoint Threshold
-    
+    k = 12
+    x0 = 0.2
+
     try:
         probability = 1 / (1 + math.exp(-k * (ndci_value - x0)))
     except OverflowError:
         probability = 1.0 if ndci_value > x0 else 0.0
 
-    # Categorization based on Probability
     if probability > 0.75:
         level = "Severe"
     elif probability > 0.45:
@@ -98,43 +92,51 @@ def predict_bloom_risk(lat, lon):
     return {
         "level": level,
         "probability": round(probability, 4),
-        "spectral_index": round(ndci_value, 4),
+        "spectral_index": ndci_value,
+        "spectral_bands": {
+            "band_4_red_665nm": spectral["red_665nm"],
+            "band_5_red_edge_705nm": spectral["red_edge_705nm"]
+        },
         "metadata": metadata
     }
 
 # ------------------------------------------------------------------------------
-# HEATMAP GENERATOR
+# HEATMAP GENERATOR (Circular, centered on lake)
 # ------------------------------------------------------------------------------
 
-def generate_lake_scan(center_lat, center_lon):
+def generate_lake_scan(center_lat, center_lon, radius_deg=None, **kwargs):
     """
-    Generates the heatmap data.
-    Uses the same math model as above to ensure the heatmap matches the single-point prediction.
+    Generates heatmap points in a circle centered on the water body.
+
+    Args:
+        center_lat, center_lon: Center of the circle (lake centroid)
+        radius_deg: Radius in degrees. If None, uses a small default.
     """
     points = []
-    
-    # We scan a small area around the click
-    steps = 20 # 20x20 grid = 400 points
-    step_size = 0.001 # Roughly 100 meters
-    
-    start_lat = center_lat - (steps * step_size / 2)
-    start_lon = center_lon - (steps * step_size / 2)
-    
-    for i in range(steps):
-        for j in range(steps):
-            current_lat = start_lat + (i * step_size)
-            current_lon = start_lon + (j * step_size)
-            
-            # Use the same math model for consistency
-            local_ndci = calculate_spectral_indices(current_lat, current_lon)
-            
-            # Convert NDCI to 0-1 Intensity for the visualizer
-            # -0.1 -> 0.0 (Blue/Transparent)
-            #  0.5 -> 1.0 (Red/Opaque)
+    steps = 25  # Grid resolution per axis
+
+    if not radius_deg or radius_deg <= 0:
+        radius_deg = 0.01  # ~1.1 km default
+
+    # Generate grid over the bounding square, filter to circle
+    for i in range(steps + 1):
+        for j in range(steps + 1):
+            # Map grid indices to [-1, 1] range
+            nx = (i / steps) * 2 - 1
+            ny = (j / steps) * 2 - 1
+
+            # Skip points outside the unit circle
+            if nx * nx + ny * ny > 1.0:
+                continue
+
+            current_lat = center_lat + nx * radius_deg
+            current_lon = center_lon + ny * radius_deg
+
+            spectral = calculate_spectral_indices(current_lat, current_lon)
+            local_ndci = spectral["ndci"]
             intensity = (local_ndci + 0.1) / 0.6
             intensity = max(0.0, min(1.0, intensity))
-            
-            # Only add points that have some pollution (optimization)
+
             if intensity > 0.1:
                 points.append({
                     "lat": round(current_lat, 5),
@@ -143,3 +145,4 @@ def generate_lake_scan(center_lat, center_lon):
                 })
 
     return points
+

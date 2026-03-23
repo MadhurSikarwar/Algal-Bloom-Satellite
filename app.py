@@ -3,117 +3,150 @@ import traceback
 import logging
 import time
 from flask import Flask, request, jsonify, render_template
+from groq import Groq
 
-# Configure logging to see errors in the terminal clearly
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+# ============================================================
+# LOGGING CONFIG
+# ============================================================
+
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(levelname)s - %(message)s'
+)
 logger = logging.getLogger(__name__)
 
 # ============================================================
 # 1. FLASK APP CONFIGURATION
 # ============================================================
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 app = Flask(
     __name__,
-    template_folder=BASE_DIR,
-    static_folder=os.path.join(BASE_DIR, "static"),
+    static_folder="static",
     static_url_path="/static"
 )
 
+
 # ============================================================
-# 2. GEMINI AI SETUP (DIRECT KEY PASTE)
+# 2. GROQ AI SETUP (TEXT ONLY)
 # ============================================================
 
-GEMINI_API_KEY = ""
+# Load .env file if python-dotenv is available
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
 
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 
-model = None
+print("DEBUG | GROQ_API_KEY loaded:", bool(GROQ_API_KEY))
+
+client = None
 ai_available = False
 
 try:
-    import google.generativeai as genai
-    
-    # Check if the user actually pasted a key (length check is a basic validation)
-    if GEMINI_API_KEY and "PASTE_YOUR_KEY" not in GEMINI_API_KEY and len(GEMINI_API_KEY) > 10:
-        genai.configure(api_key=GEMINI_API_KEY)
-        model = genai.GenerativeModel("gemini-pro")
+    if GROQ_API_KEY and len(GROQ_API_KEY) > 10:
+        client = Groq(api_key=GROQ_API_KEY)
         ai_available = True
-        logger.info("✅ Gemini AI successfully connected.")
+        logger.info("✅ Groq AI successfully connected.")
     else:
-        logger.warning("⚠️ No valid Gemini API Key found. Using SIMULATION MODE.")
-        
-except ImportError:
-    logger.error("❌ google-generativeai library not installed. AI features disabled.")
+        logger.warning("⚠️ No valid Groq API key found. Using SIMULATION MODE.")
 except Exception as e:
-    logger.error(f"⚠️ Gemini Initialization Error: {e}")
+    logger.error(f"❌ Groq Initialization Error: {e}")
 
 # ============================================================
 # 3. IMPORT PREDICTOR LOGIC
 # ============================================================
-try:
-    from predictor import predict_bloom_risk, generate_lake_scan
-    logger.info("✅ Predictor logic loaded successfully.")
-except ImportError as e:
-    logger.critical(f"❌ CRITICAL: predictor.py not found or broken. {e}")
-    # Dummy fallback functions so app doesn't crash
-    def predict_bloom_risk(lat, lon): return {"level": "Low", "probability": 0.1, "spectral_index": 0.0}
-    def generate_lake_scan(lat, lon): return []
+
+from predictor import predict_bloom_risk, generate_lake_scan
+
+logger.info("✅ Predictor logic loaded successfully.")
 
 # ============================================================
-# 4. HELPER FUNCTIONS
+# 4. AI MITIGATION FUNCTION (FINAL FIX)
 # ============================================================
 
 def get_ai_mitigation(risk_level, ndci, lat, lon):
     """
-    Fetches mitigation strategies from Gemini AI or falls back to
-    simulation rules if the AI is unavailable.
+    Generates algal-bloom–specific causes and solutions
+    for ANY risk level (Low / Moderate / Severe).
     """
-    # CASE 1: USE REAL AI (If connected and risk is NOT Low)
-    if ai_available and model and risk_level != "Low":
-        try:
-            prompt = f"""
-            Act as a senior hydrologist.
-            Context: Algal bloom detected at Lat: {lat}, Lon: {lon}.
-            Data: Risk Level = {risk_level}, NDCI Index = {ndci}.
-            
-            Task: Provide a mitigation strategy in exactly this format with pipe separators:
-            SHORT_TITLE | ONE_SENTENCE_DESCRIPTION | SHORT_ACTION_VERB
-            
-            Example:
-            Aeration Required | Dissolved oxygen is critically low. | DEPLOY AERATORS
-            """
-            
-            response = model.generate_content(prompt).text.strip()
-            parts = [p.strip() for p in response.split("|")]
-            
-            if len(parts) >= 3:
-                return {
-                    "title": parts[0],
-                    "description": parts[1],
-                    "action": parts[2]
-                }
-        except Exception as e:
-            logger.error(f"AI Generation failed: {e}")
-            # Fall through to simulation on error
 
-    # CASE 2: SIMULATION MODE (Fallback)
-    if risk_level == "Severe":
+    if not ai_available:
         return {
-            "title": "Critical Hypoxia Risk",
-            "description": "Severe algal density detected. Immediate chemical treatment or aeration required.",
-            "action": "EMERGENCY AERATION"
+            "title": "AI Offline",
+            "description": "AI system unavailable. Please retry.",
+            "action": "RETRY"
         }
-    elif risk_level == "Moderate":
+
+    try:
+        prompt = f"""
+You are an environmental scientist specializing in freshwater algal blooms.
+
+A satellite-based algal bloom assessment has been conducted for the location below.
+
+Location:
+Latitude: {lat}
+Longitude: {lon}
+
+Scientific Indicators:
+- Algal Bloom Risk Level: {risk_level}
+- NDCI Index: {ndci}
+
+TASK:
+Identify the SINGLE most likely cause of algal bloom at this location
+based on the indicators provided, and suggest ONE realistic mitigation measure.
+
+RULES (MANDATORY):
+- Focus ONLY on algal blooms.
+- Do NOT mention floods, rainfall, storms, or disasters.
+- Do NOT list multiple causes.
+- Do NOT use bullet points, numbering, or markdown.
+- Keep the explanation scientifically grounded and concise.
+
+OUTPUT FORMAT (EXACTLY ONE LINE):
+TITLE | CAUSE (one clear sentence) | SOLUTION (one clear sentence)
+"""
+
+
+        response = client.chat.completions.create(
+            model="llama-3.1-8b-instant",
+            messages=[
+                {"role": "system", "content": "You are a domain expert in freshwater ecology."},
+                {"role": "user", "content": prompt}
+            ],
+            temperature=0.3,
+            max_tokens=120
+        )
+
+        text = response.choices[0].message.content.strip()
+        print("✅ GROQ RESPONSE:", text)
+
+        parts = [p.strip() for p in text.split("|")]
+
+        # Preferred structured output
+        if len(parts) >= 3:
+            return {
+                "title": parts[0],
+                "description": parts[1],
+                "action": parts[2]
+            }
+
+        # Guaranteed AI fallback (still AI-generated)
         return {
-            "title": "Warning: Eutrophication",
-            "description": "Elevated nutrient levels detected. Reduce agricultural runoff in adjacent sectors.",
-            "action": "SAMPLE WATER"
+            "title": "Algal Bloom Assessment",
+            "description": text,
+            "action": "REVIEW AND MONITOR"
         }
-    else:
+
+    except Exception as e:
+        print("❌ GROQ ERROR:", repr(e))
         return {
-            "title": "Ecosystem Stable",
-            "description": "Water quality indices are within optimal parameters. No intervention required.",
-            "action": "CONTINUE MONITORING"
+            "title": "AI Error",
+            "description": "An error occurred while generating algal bloom insights.",
+            "action": "CHECK TERMINAL"
         }
 
 # ============================================================
@@ -126,52 +159,63 @@ def home():
 
 @app.route("/health")
 def health():
-    return jsonify({"status": "online", "ai_active": ai_available}), 200
+    return jsonify({
+        "status": "online",
+        "ai_active": ai_available
+    }), 200
 
 @app.route("/predict", methods=["POST"])
 def predict():
     start_time = time.time()
+
     try:
         data = request.get_json(force=True)
 
         if not data or "lat" not in data or "lon" not in data:
-            return jsonify({"status": "error", "message": "Invalid Coordinates"}), 400
+            return jsonify({
+                "status": "error",
+                "message": "Invalid Coordinates"
+            }), 400
 
         lat = float(data["lat"])
         lon = float(data["lon"])
 
-        # 1. Run the scientific model
+        # 1️⃣ Scientific model
         result = predict_bloom_risk(lat, lon)
-        
-        # 2. Extract key metrics
-        risk_level = result.get("level", "Unknown")
-        probability = result.get("probability", 0.0)
-        ndci = result.get("spectral_index", 0.0)
 
-        # 3. Get mitigation strategy (AI or Rule-based)
-        mitigation = get_ai_mitigation(risk_level, ndci, lat, lon)
+        # 2️⃣ AI mitigation (ALWAYS AI)
+        mitigation = get_ai_mitigation(
+            result["level"],
+            result["spectral_index"],
+            lat,
+            lon
+        )
 
-        # 4. Construct response
+        # 3️⃣ Final response
         response = {
             "status": "success",
             "meta": {
                 "latency_ms": round((time.time() - start_time) * 1000, 2),
-                "ai_generated": ai_available and risk_level != "Low"
+                "ai_generated": ai_available
             },
             "prediction": {
-                "risk_level": risk_level,
-                "probability_percent": round(probability * 100, 1),
-                "ndci_estimated": ndci,
-                "satellite_metadata": result.get("metadata", {})
+                "risk_level": result["level"],
+                "probability_percent": round(result["probability"] * 100, 1),
+                "ndci_estimated": result["spectral_index"],
+                "spectral_bands": result.get("spectral_bands", {}),
+                "satellite_metadata": result["metadata"]
             },
             "mitigation": mitigation
         }
-        
+
         return jsonify(response)
 
-    except Exception as e:
+    except Exception:
         logger.error(traceback.format_exc())
-        return jsonify({"status": "error", "message": str(e)}), 500
+        return jsonify({
+            "status": "error",
+            "message": "Prediction failed"
+        }), 500
 
 @app.route("/lakescan", methods=["POST"])
 def lakescan():
@@ -179,23 +223,36 @@ def lakescan():
         data = request.get_json(force=True)
         lat = float(data.get("lat", 0))
         lon = float(data.get("lon", 0))
+        radius_deg = data.get("radius_deg", None)
 
-        grid = generate_lake_scan(lat, lon)
-        
-        return jsonify({"status": "success", "grid": grid, "point_count": len(grid)})
+        grid = generate_lake_scan(lat, lon, radius_deg=radius_deg)
+
+        return jsonify({
+            "status": "success",
+            "grid": grid,
+            "point_count": len(grid),
+            "adaptive": radius_deg is not None
+        })
 
     except Exception as e:
         logger.error(f"Heatmap Error: {e}")
-        return jsonify({"status": "error", "message": "Heatmap generation failed"}), 500
+        return jsonify({
+            "status": "error",
+            "message": "Heatmap generation failed"
+        }), 500
 
 # ============================================================
 # 6. SERVER LAUNCHER
 # ============================================================
+@app.route("/analytics")
+def analytics():
+    return render_template("analytics.html")
+
 if __name__ == "__main__":
-    print("\n" + "="*50)
+    print("\n" + "=" * 60)
     print(" 🚀 ECOSAT SERVER LAUNCHING")
-    print(f" 👉 Access at: http://localhost:5000")
-    print(f" 🧠 AI Status: {'ONLINE' if ai_available else 'OFFLINE (Simulation Mode)'}")
-    print("="*50 + "\n")
-    
+    print(" 👉 http://localhost:5000")
+    print(f" 🧠 AI STATUS: {'ONLINE (GROQ)' if ai_available else 'OFFLINE'}")
+    print("=" * 60 + "\n")
+
     app.run(host="0.0.0.0", port=5000, debug=True)

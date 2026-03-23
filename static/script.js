@@ -7,14 +7,14 @@
  */
 
 document.addEventListener("DOMContentLoaded", () => {
-    
+
     // ========================================================================
     // 1. GLOBAL CONFIGURATION & STATE
     // ========================================================================
-    
+
     const CONFIG = {
         // Default: Bengaluru (RVCE Area approx)
-        initialCoords: [12.9352, 77.6245], 
+        initialCoords: [12.9352, 77.6245],
         initialZoom: 13,
         apiEndpoint: "/predict",
         heatmapEndpoint: "/lakescan",
@@ -29,6 +29,8 @@ document.addEventListener("DOMContentLoaded", () => {
         marker: null,
         riskCircle: null,
         heatLayer: null,
+        lakeOutline: null,
+        heatmapActive: false,
         typingInterval: null
     };
 
@@ -36,20 +38,32 @@ document.addEventListener("DOMContentLoaded", () => {
     const UI = {
         analyzeBtn: document.getElementById("analyze-btn"),
         heatmapBtn: document.getElementById("heatmap-btn"),
-        
+
         // Display Boxes
         latDisplay: document.getElementById("display-lat"),
         lonDisplay: document.getElementById("display-lon"),
         resultBox: document.getElementById("result-box"),
         loader: document.getElementById("loader"),
         dataOutput: document.getElementById("data-output"),
-        
+
         // Data Fields
         riskBadge: document.getElementById("risk-badge"),
         riskFill: document.getElementById("risk-fill"),
         valNdci: document.getElementById("val-ndci"),
         valConf: document.getElementById("val-conf"),
-        
+
+        // Spectral Band Fields
+        valBand4: document.getElementById("val-band4"),
+        valBand5: document.getElementById("val-band5"),
+        ndciFormulaDisplay: document.getElementById("ndci-formula-display"),
+
+        // Thermal Layer
+        thermalProgress: document.getElementById("thermal-progress"),
+        thermalFill: document.getElementById("thermal-fill"),
+        thermalStatusText: document.getElementById("thermal-status-text"),
+        thermalInfo: document.getElementById("thermal-info"),
+        thermalPointCount: document.getElementById("thermal-point-count"),
+
         // AI Section
         aiTitle: document.getElementById("ai-title"),
         aiDesc: document.getElementById("ai-desc"),
@@ -61,7 +75,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // ========================================================================
 
     // A. Define Base Layers
-    
+
     // 1. Standard Street Map (Bright Blue Water - Best for spotting lakes)
     const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
@@ -87,7 +101,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // We default to 'streetLayer' so water is clearly visible as requested
     const map = L.map("map", {
         zoomControl: false,
-        layers: [streetLayer] 
+        layers: [streetLayer]
     }).setView(CONFIG.initialCoords, CONFIG.initialZoom);
 
     // C. Add Layer Control (Top Right)
@@ -150,6 +164,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (state.marker) map.removeLayer(state.marker);
         if (state.riskCircle) map.removeLayer(state.riskCircle);
         if (state.heatLayer) map.removeLayer(state.heatLayer);
+        if (state.lakeOutline) { map.removeLayer(state.lakeOutline); state.lakeOutline = null; }
 
         // Add New Marker (High Visibility Red Pin)
         const customIcon = L.divIcon({
@@ -167,7 +182,7 @@ document.addEventListener("DOMContentLoaded", () => {
         });
 
         state.marker = L.marker([lat, lon], { icon: customIcon }).addTo(map);
-        
+
         // Pan Map slightly to center the pin
         map.panTo([lat, lon]);
     }
@@ -181,7 +196,13 @@ document.addEventListener("DOMContentLoaded", () => {
         UI.dataOutput.classList.add("hidden");
         UI.heatmapBtn.disabled = false;
         UI.heatmapBtn.innerHTML = '<i class="fa-solid fa-layer-group"></i> Load Thermal Layer';
-        
+        UI.heatmapBtn.style.borderColor = '';
+        UI.heatmapBtn.style.color = '';
+        UI.heatmapBtn.classList.remove('thermal-active');
+        UI.thermalProgress.classList.add("hidden");
+        UI.thermalInfo.classList.add("hidden");
+        state.heatmapActive = false;
+
         if (state.typingInterval) clearInterval(state.typingInterval);
     }
 
@@ -192,7 +213,7 @@ document.addEventListener("DOMContentLoaded", () => {
         state.isProcessing = true;
         UI.analyzeBtn.disabled = true;
         UI.analyzeBtn.innerText = "SATELLITE UPLINK ACTIVE...";
-        
+
         UI.resultBox.classList.remove("hidden");
         UI.loader.classList.remove("hidden");
         UI.dataOutput.classList.add("hidden");
@@ -212,12 +233,12 @@ document.addEventListener("DOMContentLoaded", () => {
             if (data.status !== "success") throw new Error(data.message || "API Error");
 
             UI.analyzeBtn.innerText = "PROCESSING SPECTRAL DATA...";
-            
+
             setTimeout(() => {
                 renderResults(data);
                 state.isProcessing = false;
                 UI.analyzeBtn.innerText = "ANALYSIS COMPLETE";
-                UI.analyzeBtn.style.background = "#2ea44f"; 
+                UI.analyzeBtn.style.background = "#2ea44f";
             }, 1000);
 
         } catch (error) {
@@ -251,7 +272,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         UI.riskBadge.style.color = color;
         UI.riskBadge.style.textShadow = `0 0 15px ${color}`;
-        
+
         // Animate Progress Bar
         UI.riskFill.style.width = "0%";
         UI.riskFill.style.backgroundColor = color;
@@ -259,7 +280,23 @@ document.addEventListener("DOMContentLoaded", () => {
             UI.riskFill.style.width = `${pred.probability_percent}%`;
         }, 100);
 
-        // 3. Add Map Visuals (Pulse Circle)
+        // 3. Spectral Band Values
+        if (pred.spectral_bands) {
+            const b4 = pred.spectral_bands.band_4_red_665nm;
+            const b5 = pred.spectral_bands.band_5_red_edge_705nm;
+
+            UI.valBand4.innerText = b4 !== undefined ? b4.toFixed(5) : '--';
+            UI.valBand5.innerText = b5 !== undefined ? b5.toFixed(5) : '--';
+
+            // Live NDCI formula with actual values
+            if (b4 !== undefined && b5 !== undefined) {
+                const ndciVal = pred.ndci_estimated.toFixed(4);
+                UI.ndciFormulaDisplay.innerHTML =
+                    `NDCI = (<span class="val-highlight re">${b5.toFixed(5)}</span> − <span class="val-highlight red">${b4.toFixed(5)}</span>) / (<span class="val-highlight re">${b5.toFixed(5)}</span> + <span class="val-highlight red">${b4.toFixed(5)}</span>) = <span class="val-result">${ndciVal}</span>`;
+            }
+        }
+
+        // 4. Add Map Visuals (Pulse Circle)
         if (pred.risk_level !== "Low") {
             state.riskCircle = L.circle([state.selectedLat, state.selectedLon], {
                 color: color,
@@ -268,51 +305,195 @@ document.addEventListener("DOMContentLoaded", () => {
                 radius: 400,
                 className: 'pulse-animation'
             }).addTo(map);
-            
+
             map.flyTo([state.selectedLat, state.selectedLon], 14, {
                 animate: true,
                 duration: 1.5
             });
         }
 
-        // 4. Update AI Section
+        // 5. Update AI Section
         UI.aiTitle.innerText = `// ${mit.title.toUpperCase()}`;
         UI.aiAction.innerText = mit.action;
         UI.aiAction.style.backgroundColor = color;
-        
+
         typeWriterEffect(UI.aiDesc, mit.description);
     }
 
     /**
-     * Fetches Heatmap Data
+     * Queries Overpass API for the nearest water body polygon.
+     * Returns { bounds, polygon, name } or null if nothing found.
+     */
+    async function detectWaterBody(lat, lon) {
+        const radius = 500; // Search radius in meters
+        const query = `
+            [out:json][timeout:10];
+            (
+                way["natural"="water"](around:${radius},${lat},${lon});
+                relation["natural"="water"](around:${radius},${lat},${lon});
+                way["water"](around:${radius},${lat},${lon});
+                relation["water"](around:${radius},${lat},${lon});
+                way["landuse"="reservoir"](around:${radius},${lat},${lon});
+            );
+            out body geom;
+        `;
+
+        try {
+            const response = await fetch('https://overpass-api.de/api/interpreter', {
+                method: 'POST',
+                body: 'data=' + encodeURIComponent(query)
+            });
+            const data = await response.json();
+
+            if (!data.elements || data.elements.length === 0) return null;
+
+            // Pick the element with the most geometry points (likely the actual lake)
+            let best = null;
+            let bestSize = 0;
+
+            for (const el of data.elements) {
+                let coords = [];
+                if (el.type === 'way' && el.geometry) {
+                    coords = el.geometry.map(p => [p.lat, p.lon]);
+                } else if (el.type === 'relation' && el.members) {
+                    // For relations, combine outer way geometries
+                    for (const member of el.members) {
+                        if (member.role === 'outer' && member.geometry) {
+                            coords.push(...member.geometry.map(p => [p.lat, p.lon]));
+                        }
+                    }
+                }
+                if (coords.length > bestSize) {
+                    bestSize = coords.length;
+                    best = {
+                        polygon: coords,
+                        name: el.tags?.name || 'Water Body',
+                        bounds: {
+                            min_lat: Math.min(...coords.map(c => c[0])),
+                            max_lat: Math.max(...coords.map(c => c[0])),
+                            min_lon: Math.min(...coords.map(c => c[1])),
+                            max_lon: Math.max(...coords.map(c => c[1]))
+                        }
+                    };
+                }
+            }
+
+            return best;
+        } catch (err) {
+            console.warn('Overpass API failed, falling back to default grid:', err);
+            return null;
+        }
+    }
+
+    /**
+     * Fetches Heatmap Data — circular, centered on detected water body
      */
     async function fetchHeatmap() {
+        // Toggle off if already active
+        if (state.heatmapActive && state.heatLayer) {
+            map.removeLayer(state.heatLayer);
+            state.heatLayer = null;
+            if (state.lakeOutline) {
+                map.removeLayer(state.lakeOutline);
+                state.lakeOutline = null;
+            }
+            state.heatmapActive = false;
+            UI.heatmapBtn.innerHTML = '<i class="fa-solid fa-layer-group"></i> Load Thermal Layer';
+            UI.heatmapBtn.style.borderColor = '';
+            UI.heatmapBtn.style.color = '';
+            UI.heatmapBtn.classList.remove('thermal-active');
+            UI.thermalInfo.classList.add('hidden');
+            return;
+        }
+
         UI.heatmapBtn.disabled = true;
-        UI.heatmapBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Scanning...';
+        UI.heatmapBtn.innerHTML = '<i class="fa-solid fa-satellite-dish fa-spin"></i> Scanning Region...';
+
+        // Show progress bar
+        UI.thermalProgress.classList.remove('hidden');
+        UI.thermalInfo.classList.add('hidden');
+        UI.thermalFill.style.width = '0%';
+        UI.thermalStatusText.innerText = 'Detecting water body...';
+
+        // Phase 1: Detect water body via Overpass API
+        UI.thermalFill.style.width = '10%';
+        const waterBody = await detectWaterBody(state.selectedLat, state.selectedLon);
+
+        let requestBody = {
+            lat: state.selectedLat,
+            lon: state.selectedLon
+        };
+        let scanLabel = 'default area';
+        let radiusMeters = 600; // default ~600m
+
+        if (waterBody) {
+            UI.thermalFill.style.width = '25%';
+            UI.thermalStatusText.innerText = `Detected: ${waterBody.name}`;
+
+            // Compute centroid of the polygon
+            const lats = waterBody.polygon.map(c => c[0]);
+            const lons = waterBody.polygon.map(c => c[1]);
+            const centroidLat = lats.reduce((a, b) => a + b, 0) / lats.length;
+            const centroidLon = lons.reduce((a, b) => a + b, 0) / lons.length;
+
+            // Compute radius as half the max extent
+            const latSpan = Math.max(...lats) - Math.min(...lats);
+            const lonSpan = Math.max(...lons) - Math.min(...lons);
+            const radiusDeg = Math.max(latSpan, lonSpan) / 2;
+
+            // Convert degrees to approximate meters for the circle visual
+            radiusMeters = Math.round(radiusDeg * 111320);
+
+            requestBody.lat = centroidLat;
+            requestBody.lon = centroidLon;
+            requestBody.radius_deg = radiusDeg;
+            scanLabel = waterBody.name;
+        } else {
+            UI.thermalFill.style.width = '25%';
+            UI.thermalStatusText.innerText = 'No water body found — using default area';
+        }
+
+        // Phase 2: Progress simulation for backend call
+        const phases = [
+            { pct: 40, text: 'Processing spectral bands...' },
+            { pct: 60, text: 'Computing circular NDCI grid...' },
+            { pct: 80, text: 'Generating thermal overlay...' },
+            { pct: 90, text: 'Rendering heatmap layer...' }
+        ];
+
+        let phaseIdx = 0;
+        const progressInterval = setInterval(() => {
+            if (phaseIdx < phases.length) {
+                UI.thermalFill.style.width = phases[phaseIdx].pct + '%';
+                UI.thermalStatusText.innerText = phases[phaseIdx].text;
+                phaseIdx++;
+            }
+        }, 400);
 
         try {
             const response = await fetch(CONFIG.heatmapEndpoint, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    lat: state.selectedLat,
-                    lon: state.selectedLon
-                })
+                body: JSON.stringify(requestBody)
             });
 
             const data = await response.json();
-            
+            clearInterval(progressInterval);
+
             if (data.status === "success") {
-                // If using Standard Map, we need a transparent heatmap
-                // If using Satellite, we need a vibrant one
+                // Complete progress
+                UI.thermalFill.style.width = '100%';
+                UI.thermalStatusText.innerText = 'Scan complete!';
+
                 const heatPoints = data.grid.map(p => [p.lat, p.lon, p.intensity]);
 
                 if (state.heatLayer) map.removeLayer(state.heatLayer);
+                if (state.lakeOutline) map.removeLayer(state.lakeOutline);
 
                 state.heatLayer = L.heatLayer(heatPoints, {
-                    radius: 30,
-                    blur: 20,
-                    maxZoom: 15,
+                    radius: waterBody ? 20 : 30,
+                    blur: waterBody ? 15 : 20,
+                    maxZoom: 17,
                     max: 1.0,
                     gradient: {
                         0.2: 'blue',
@@ -323,14 +504,47 @@ document.addEventListener("DOMContentLoaded", () => {
                     }
                 }).addTo(map);
 
-                UI.heatmapBtn.innerHTML = '<i class="fa-solid fa-check"></i> Layer Active';
-                UI.heatmapBtn.style.borderColor = "var(--primary-cyan)";
-                UI.heatmapBtn.style.color = "var(--primary-cyan)";
+                // Draw circular lake outline
+                const circleLat = requestBody.lat;
+                const circleLon = requestBody.lon;
+                state.lakeOutline = L.circle([circleLat, circleLon], {
+                    radius: radiusMeters,
+                    color: '#00f2ff',
+                    weight: 2,
+                    opacity: 0.6,
+                    fillOpacity: 0.03,
+                    dashArray: '8, 6',
+                    className: 'lake-outline'
+                }).addTo(map);
+
+                // Fit map to the circle bounds
+                map.fitBounds(state.lakeOutline.getBounds(), { padding: [40, 40] });
+
+                state.heatmapActive = true;
+
+                // Transition UI after brief delay
+                setTimeout(() => {
+                    UI.thermalProgress.classList.add('hidden');
+                    UI.thermalInfo.classList.remove('hidden');
+                    const modeLabel = data.adaptive ? `🎯 ${scanLabel}` : `📐 ${scanLabel}`;
+                    UI.thermalPointCount.innerText = `${data.point_count} points · ${modeLabel}`;
+
+                    UI.heatmapBtn.disabled = false;
+                    UI.heatmapBtn.innerHTML = '<i class="fa-solid fa-eye-slash"></i> Remove Thermal Layer';
+                    UI.heatmapBtn.style.borderColor = "var(--primary-cyan)";
+                    UI.heatmapBtn.style.color = "var(--primary-cyan)";
+                    UI.heatmapBtn.classList.add('thermal-active');
+                }, 600);
             }
 
         } catch (error) {
+            clearInterval(progressInterval);
             console.error("Heatmap Failed", error);
-            UI.heatmapBtn.innerHTML = "Scan Failed";
+            UI.thermalProgress.classList.add('hidden');
+            UI.heatmapBtn.disabled = false;
+            UI.heatmapBtn.innerHTML = '<i class="fa-solid fa-triangle-exclamation"></i> Scan Failed — Retry';
+            UI.heatmapBtn.style.borderColor = 'var(--status-crit)';
+            UI.heatmapBtn.style.color = 'var(--status-crit)';
         }
     }
 

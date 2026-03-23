@@ -1,0 +1,404 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ECOSAT | Offline Algal Bloom Analytics</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<link href="https://fonts.googleapis.com/css?family=Inter:400,600,700&display=swap" rel="stylesheet">
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@2.1.0/dist/chartjs-plugin-annotation.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+/* ===== ECOSAT THEME ===== */
+:root {
+    --bg-deep: #050a0e;
+    --bg-panel: #0f161d;
+    --primary-cyan: #00f2ff;
+    --status-warn: #ffbf00;
+    --text-main: #ffffff;
+    --text-mute: #8b949e;
+    --border-subtle: 1px solid rgba(255,255,255,0.1);
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+    background: var(--bg-deep);
+    color: var(--text-main);
+    font-family: 'Inter', sans-serif;
+}
+
+.container {
+    padding: 60px 5%;
+    max-width: 1400px;
+    margin: 0 auto;
+}
+
+header {
+    text-align: center;
+    margin-bottom: 50px;
+}
+.logo {
+    font-weight: 700;
+    font-size: 2.5rem;
+    margin-bottom: 10px;
+    display: inline-block;
+}
+.logo span { color: var(--primary-cyan); }
+.subtitle { color: var(--text-mute); font-size: 1.1rem; }
+
+.upload-panel {
+    background: var(--bg-panel);
+    padding: 30px;
+    border-radius: 12px;
+    border: var(--border-subtle);
+    max-width: 600px;
+    margin: 0 auto 50px;
+    text-align: center;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+}
+
+.upload-label { margin-bottom: 15px; font-weight: 600; color: var(--text-mute); }
+input[type="file"] { margin: 10px 0 20px; color: var(--text-mute); }
+
+#bloomProb {
+    margin: 20px 0;
+    font-size: 1.2rem;
+    font-weight: 700;
+    color: var(--status-warn);
+    padding: 10px;
+    background: rgba(255, 191, 0, 0.1);
+    border-radius: 6px;
+    display: inline-block;
+}
+
+.charts-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(400px, 1fr));
+    gap: 30px;
+}
+
+.chart-panel {
+    background: var(--bg-panel);
+    padding: 20px;
+    border-radius: 12px;
+    border: var(--border-subtle);
+    height: 350px;
+}
+
+.chart-title {
+    text-align: center;
+    margin-bottom: 15px;
+    color: var(--primary-cyan);
+    font-weight: 600;
+    font-size: 0.9rem;
+    text-transform: uppercase;
+}
+
+button {
+    margin-top: 10px;
+    padding: 12px 24px;
+    border: none;
+    background: var(--primary-cyan);
+    color: #050a0e;
+    font-weight: 700;
+    cursor: pointer;
+    border-radius: 6px;
+    transition: all 0.2s ease;
+}
+button:hover { background: #fff; }
+</style>
+</head>
+
+<body>
+
+<div class="container" id="dashboard">
+    <header>
+        <div class="logo">ECO<span>SAT</span></div>
+        <p class="subtitle">Offline Sensor Analytics Module (ESP32 Integration)</p>
+    </header>
+
+    <div class="upload-panel">
+        <div class="upload-label">Upload Sensor Data (.csv or .json)</div>
+        <input type="file" id="fileInput" accept=".csv,.json">
+        
+        <div id="statusMsg" style="color: var(--text-mute); font-size: 0.9rem; margin-bottom:10px;"></div>
+        
+        <div id="bloomProbWrapper" style="display:none;">
+            <div id="bloomProb">Probability: --%</div>
+        </div>
+        
+        <br>
+        <button id="exportBtn">Download Report (PDF)</button>
+    </div>
+
+    <div class="charts-grid">
+        <div class="chart-panel">
+            <canvas id="phChart"></canvas>
+        </div>
+        <div class="chart-panel">
+            <canvas id="tdsChart"></canvas>
+        </div>
+        <div class="chart-panel">
+            <canvas id="turbChart"></canvas>
+        </div>
+        <div class="chart-panel">
+            <canvas id="doChart"></canvas>
+        </div>
+    </div>
+</div>
+
+<script>
+// --- UTILITIES ---
+const clamp = (val, min, max) => Math.max(min, Math.min(max, val));
+
+// --- ROBUST PARSING LOGIC ---
+const parseCSV = text => {
+    // 1. Remove Byte Order Mark (BOM) if present (common in Excel CSVs)
+    let cleanText = text.replace(/^\uFEFF/, '');
+    
+    // 2. Split by any newline format (Windows \r\n or Unix \n)
+    const lines = cleanText.trim().split(/\r?\n/);
+    if (lines.length < 2) return [];
+
+    // 3. Clean headers: remove quotes, trim whitespace, lower case
+    const headers = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, '').toLowerCase());
+
+    return lines.slice(1).map(line => {
+        // Skip empty lines
+        if (!line.trim()) return null;
+        
+        // Handle values that might have quotes
+        const values = line.split(',').map(v => v.trim().replace(/^"|"$/g, ''));
+        
+        // Map headers to values
+        return headers.reduce((obj, h, i) => ({ ...obj, [h]: values[i] }), {});
+    }).filter(row => row !== null); // Remove null rows
+};
+
+const parseJSON = text => {
+    try {
+        const data = JSON.parse(text);
+        // Handle if data is wrapped like { "feeds": [...] } or { "data": [...] }
+        if (Array.isArray(data)) return data;
+        if (data.data && Array.isArray(data.data)) return data.data;
+        if (data.feeds && Array.isArray(data.feeds)) return data.feeds;
+        // Fallback: try to put single object in array
+        return [data];
+    } catch (e) {
+        console.error("JSON Parse Error:", e);
+        return [];
+    }
+};
+
+const extractData = data => {
+    // Extended map to catch more variations (case-insensitive keys)
+    const fieldMap = {
+        timestamp: ['timestamp', 'time', 'date', 'created_at'],
+        ph: ['ph', 'ph_value', 'phvalue'],
+        tds: ['tds', 'tds_value', 'solids'],
+        turbidity: ['turbidity', 'ntu', 'turb'],
+        do: ['do', 'dissolved_oxygen', 'oxygen', 'do_value']
+    };
+
+    const findField = (obj, keys) => keys.find(k => Object.keys(obj).find(x => x.toLowerCase() === k));
+
+    return data.map(row => {
+        const o = {};
+        
+        // Helper to find key case-insensitively in the row
+        const getVal = (keys) => {
+            const foundKey = Object.keys(row).find(k => keys.includes(k.toLowerCase()));
+            return foundKey ? row[foundKey] : null;
+        };
+
+        for (let key in fieldMap) {
+            const val = getVal(fieldMap[key]);
+            if (key !== 'timestamp') {
+                o[key] = val !== null ? parseFloat(val) : NaN;
+            } else {
+                o[key] = val; // Keep timestamp raw for now
+            }
+        }
+
+        // Format Timestamp
+        if (o.timestamp) {
+            // Check if it's a unix timestamp (digits only)
+            if (/^\d{10}(\.\d+)?$/.test(o.timestamp)) {
+                o.timestamp = new Date(parseFloat(o.timestamp) * 1000).toLocaleString();
+            }
+        } else {
+            o.timestamp = new Date().toLocaleString(); // Fallback if missing
+        }
+
+        return o;
+    }).filter(o => !isNaN(o.ph) && !isNaN(o.tds) && !isNaN(o.turbidity) && !isNaN(o.do));
+};
+
+// --- ANALYTICS & CHARTS ---
+const calcBloomProb = row => {
+    if (!row) return 0;
+    
+    // Using your logic
+    let f_do = clamp((5 - row.do) / 5, 0, 1);
+    let f_turb = clamp((row.turbidity - 20) / 30, 0, 1);
+    let f_tds = clamp((row.tds - 300) / 200, 0, 1);
+    let f_ph = row.ph < 6.5 ? (6.5 - row.ph) / 2 : row.ph > 8 ? (row.ph - 8) / 2 : 0;
+
+    let risk = 0.3 * f_do + 0.25 * f_turb + 0.25 * f_tds + 0.2 * f_ph;
+    return clamp(Math.round(risk * 100), 0, 100);
+};
+
+let phChart, tdsChart, turbChart, doChart;
+
+// Register Annotation Plugin
+Chart.register(window['chartjs-plugin-annotation']);
+
+const renderCharts = data => {
+    const labels = data.map(d => d.timestamp);
+    const datasets = {
+        ph: data.map(d => d.ph),
+        tds: data.map(d => d.tds),
+        turbidity: data.map(d => d.turbidity),
+        do: data.map(d => d.do)
+    };
+
+    // Destroy old charts if they exist
+    [phChart, tdsChart, turbChart, doChart].forEach(c => {
+        if (c) c.destroy();
+    });
+
+    const makeChart = (id, label, values, color, min, max, step, threshold) => {
+        const ctx = document.getElementById(id).getContext('2d');
+        return new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels,
+                datasets: [{ 
+                    label, 
+                    data: values, 
+                    borderColor: color, 
+                    backgroundColor: color,
+                    tension: 0.25, 
+                    pointRadius: 2,
+                    borderWidth: 2
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: { display: false }, // Cleaner look
+                    title: { display: true, text: label, color: '#00f2ff' },
+                    annotation: threshold ? {
+                        annotations: {
+                            line1: {
+                                type: 'line',
+                                yMin: threshold,
+                                yMax: threshold,
+                                borderColor: 'red',
+                                borderWidth: 1.5,
+                                borderDash: [5, 5],
+                                label: { 
+                                    content: 'Threshold', 
+                                    enabled: true, 
+                                    color: 'white', 
+                                    backgroundColor: 'rgba(255,0,0,0.7)'
+                                }
+                            }
+                        }
+                    } : {}
+                },
+                scales: {
+                    x: { display: false }, // Hide timestamps for cleaner look
+                    y: {
+                        min, max,
+                        ticks: { stepSize: step, color: '#8b949e' },
+                        grid: { color: 'rgba(255,255,255,0.05)' }
+                    }
+                }
+            }
+        });
+    };
+
+    phChart = makeChart('phChart', 'pH Levels', datasets.ph, '#00f2ff', 4, 10, 1, 8.5);
+    tdsChart = makeChart('tdsChart', 'TDS (ppm)', datasets.tds, '#ffbf00', 0, 1000, 200, 500);
+    turbChart = makeChart('turbChart', 'Turbidity (NTU)', datasets.turbidity, '#ff003c', 0, 100, 20, 30);
+    doChart = makeChart('doChart', 'Dissolved Oxygen (mg/L)', datasets.do, '#00ff9d', 0, 14, 2, 4);
+};
+
+// --- EVENTS ---
+document.getElementById('fileInput').addEventListener('change', async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const status = document.getElementById('statusMsg');
+    status.innerText = "Processing...";
+    
+    try {
+        const text = await file.text();
+        let raw;
+        
+        // Enhanced File Detection
+        if (file.name.toLowerCase().endsWith('.csv')) {
+            raw = parseCSV(text);
+        } else if (file.name.toLowerCase().endsWith('.json')) {
+            raw = parseJSON(text);
+        } else {
+            status.innerText = "Error: Please upload .csv or .json files only.";
+            return;
+        }
+
+        const data = extractData(raw);
+
+        if (!data || data.length === 0) {
+            status.innerText = "Error: Could not find valid sensor columns (ph, tds, turbidity, do). Check your file headers.";
+            return;
+        }
+
+        status.innerText = `Loaded ${data.length} data points successfully.`;
+        document.getElementById('bloomProbWrapper').style.display = 'block';
+        document.getElementById('bloomProb').textContent = `Algal Bloom Probability: ${calcBloomProb(data[data.length - 1])}%`;
+        
+        renderCharts(data);
+
+    } catch (err) {
+        console.error(err);
+        status.innerText = "Critical Error: " + err.message;
+    }
+});
+
+document.getElementById('exportBtn').addEventListener('click', async () => {
+    const { jsPDF } = window.jspdf;
+    
+    // Hide upload panel elements for cleaner PDF
+    const btn = document.getElementById('exportBtn');
+    const input = document.getElementById('fileInput');
+    btn.style.display = 'none';
+    input.style.display = 'none';
+
+    const canvas = await html2canvas(document.getElementById('dashboard'), {
+        backgroundColor: '#050a0e',
+        scale: 2 // High res
+    });
+
+    // Restore elements
+    btn.style.display = 'inline-block';
+    input.style.display = 'inline-block';
+
+    const img = canvas.toDataURL('image/png');
+    const pdf = new jsPDF('p', 'mm', 'a4');
+    const width = pdf.internal.pageSize.getWidth();
+    const height = (canvas.height * width) / canvas.width;
+    
+    pdf.addImage(img, 'PNG', 0, 0, width, height);
+    pdf.save('ECOSAT_Analytics_Report.pdf');
+});
+</script>
+
+</body>
+</html>
